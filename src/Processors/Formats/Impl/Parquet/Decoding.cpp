@@ -216,11 +216,16 @@ struct BitPackedRLEDecoder : public PageDecoder
         if (len & 1)
         {
             /// Bit-packed run.
-            size_t groups = len >> 1;
-            run_bytes = groups * bit_width;
-            requireRemainingBytes(run_bytes);
+            const UInt64 groups = len >> 1;
+            size_t bytes = 0;
+            size_t values = 0;
+            if (common::mulOverflow(groups, bit_width, bytes) || common::mulOverflow(groups, size_t{8}, values))
+                throw Exception(ErrorCodes::INCORRECT_DATA, "Bit-packed run size overflow");
+            requireRemainingBytes(bytes);
+
+            run_bytes = bytes;
             run_is_rle = false;
-            run_length = groups << 3;
+            run_length = values;
             bit_idx = 0;
         }
         else
