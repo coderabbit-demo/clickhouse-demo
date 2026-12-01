@@ -46,6 +46,7 @@ INSERT INTO ts SELECT number FROM numbers(100);
 CREATE VIEW v_def_sample SQL SECURITY DEFINER DEFINER = CURRENT_USER AS SELECT count() AS c FROM ts SAMPLE 1/2;
 CREATE VIEW v_none_sample SQL SECURITY NONE AS SELECT count() AS c FROM ts SAMPLE 1/2;
 CREATE TABLE d_def_sample (c UInt64) ENGINE = Distributed(test_cluster_one_shard_three_replicas_localhost, currentDatabase(), v_def_sample);
+CREATE TABLE d_def_sample_secure (c UInt64) ENGINE = Distributed(test_cluster_sampling_replicas_with_secret, currentDatabase(), v_def_sample);
 CREATE TABLE d_none_sample (c UInt64) ENGINE = Distributed(test_cluster_one_shard_three_replicas_localhost, currentDatabase(), v_none_sample);
 
 CREATE USER $u_low IDENTIFIED WITH plaintext_password BY 'password';
@@ -72,6 +73,7 @@ GRANT SELECT(id, public_label) ON $DB.pv_def TO $u_low;
 GRANT SELECT ON $DB.v_def_sample TO $u_view;
 GRANT SELECT ON $DB.v_none_sample TO $u_view;
 GRANT SELECT ON $DB.d_def_sample TO $u_view;
+GRANT SELECT ON $DB.d_def_sample_secure TO $u_view;
 GRANT SELECT ON $DB.d_none_sample TO $u_view;
 "
 
@@ -226,13 +228,17 @@ run "$u_view" "SELECT c FROM v_def_sample SETTINGS parallel_replicas_count = 2, 
 echo "-- 39 SQL SECURITY NONE view with SAMPLE, invoker supplies the replica slice"
 run "$u_view" "SELECT c FROM v_none_sample SETTINGS parallel_replicas_count = 2, parallel_replica_offset = 1"
 
-echo "-- 40 definer view with SAMPLE read through Distributed by three followers in sampling_key mode"
+echo "-- 40 definer view with SAMPLE read through Distributed in sampling_key mode without a cluster secret"
 run "$u_view" "SELECT sum(c) FROM d_def_sample SETTINGS max_parallel_replicas = 3, allow_experimental_parallel_reading_from_replicas = 1, parallel_replicas_mode = 'sampling_key', prefer_localhost_replica = 0"
 
-echo "-- 41 SQL SECURITY NONE view with SAMPLE read through Distributed by three followers in sampling_key mode"
+echo "-- 41 SQL SECURITY NONE view with SAMPLE read through Distributed in sampling_key mode without a cluster secret"
 run "$u_view" "SELECT sum(c) FROM d_none_sample SETTINGS max_parallel_replicas = 3, allow_experimental_parallel_reading_from_replicas = 1, parallel_replicas_mode = 'sampling_key', prefer_localhost_replica = 0"
 
+echo "-- 42 definer view with SAMPLE read through Distributed by authenticated followers"
+run "$u_view" "SELECT sum(c), count() FROM d_def_sample_secure SETTINGS max_parallel_replicas = 2, allow_experimental_parallel_reading_from_replicas = 1, parallel_replicas_mode = 'sampling_key', prefer_localhost_replica = 0"
+
 $CLICKHOUSE_CLIENT -n -q "
+DROP TABLE IF EXISTS d_def_sample_secure;
 DROP TABLE IF EXISTS d_none_sample;
 DROP TABLE IF EXISTS d_def_sample;
 DROP VIEW IF EXISTS v_none_sample;

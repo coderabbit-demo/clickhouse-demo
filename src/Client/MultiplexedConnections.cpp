@@ -20,8 +20,6 @@ namespace Setting
     extern const SettingsUInt64 group_by_two_level_threshold;
     extern const SettingsUInt64 group_by_two_level_threshold_bytes;
     extern const SettingsUInt64 interactive_delay;
-    extern const SettingsUInt64 parallel_replicas_count;
-    extern const SettingsUInt64 parallel_replica_offset;
     extern const SettingsSeconds receive_timeout;
 }
 
@@ -208,29 +206,27 @@ void MultiplexedConnections::sendQuery(
         static_cast<bool>(modified_settings[Setting::enable_packed_string_keys_in_aggregation]));
 
     const bool enable_offset_parallel_processing = context->canUseOffsetParallelReplicas();
+    ClientInfo replica_client_info = client_info;
+    replica_client_info.parallel_replica_partition.reset();
 
     size_t num_replicas = replica_states.size();
     chassert(num_replicas > 0);
     if (num_replicas > 1)
     {
-        if (enable_offset_parallel_processing)
-            /// Use multiple replicas for parallel query processing.
-            modified_settings[Setting::parallel_replicas_count] = num_replicas;
-
         for (size_t i = 0; i < num_replicas; ++i)
         {
             if (enable_offset_parallel_processing)
-                modified_settings[Setting::parallel_replica_offset] = i;
+                replica_client_info.parallel_replica_partition = ClientInfo::ParallelReplicaPartition{num_replicas, i};
 
             replica_states[i].connection->sendQuery(
-                timeouts, query, /* query_parameters */ {}, query_id, stage, &modified_settings, &client_info, with_pending_data, external_roles, {});
+                timeouts, query, /* query_parameters */ {}, query_id, stage, &modified_settings, &replica_client_info, with_pending_data, external_roles, {});
         }
     }
     else
     {
         /// Use single replica.
         replica_states[0].connection->sendQuery(
-            timeouts, query, /* query_parameters */ {}, query_id, stage, &modified_settings, &client_info, with_pending_data, external_roles, {});
+            timeouts, query, /* query_parameters */ {}, query_id, stage, &modified_settings, &replica_client_info, with_pending_data, external_roles, {});
     }
 
     sent_query = true;

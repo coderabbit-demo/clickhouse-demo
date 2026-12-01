@@ -27,8 +27,6 @@ namespace Setting
     extern const SettingsUInt64 group_by_two_level_threshold_bytes;
     extern const SettingsUInt64 interactive_delay;
     extern const SettingsNonZeroUInt64 max_parallel_replicas;
-    extern const SettingsUInt64 parallel_replicas_count;
-    extern const SettingsUInt64 parallel_replica_offset;
     extern const SettingsBool skip_unavailable_shards;
 }
 
@@ -236,10 +234,12 @@ void HedgedConnections::sendQuery(
 
         const bool enable_offset_parallel_processing = context->canUseOffsetParallelReplicas();
 
+        ClientInfo replica_client_info = client_info;
+        replica_client_info.parallel_replica_partition.reset();
         if (offset_states.size() > 1 && enable_offset_parallel_processing)
         {
-            modified_settings[Setting::parallel_replicas_count] = offset_states.size();
-            modified_settings[Setting::parallel_replica_offset] = fd_to_replica_location[replica.packet_receiver->getFileDescriptor()].offset;
+            const auto offset = fd_to_replica_location[replica.packet_receiver->getFileDescriptor()].offset;
+            replica_client_info.parallel_replica_partition = ClientInfo::ParallelReplicaPartition{offset_states.size(), offset};
         }
 
         /// The analyzer is the only query analysis this server has, but a replica in a rolling upgrade
@@ -257,7 +257,7 @@ void HedgedConnections::sendQuery(
             static_cast<bool>(modified_settings[Setting::enable_packed_string_keys_in_aggregation]));
 
         replica.connection->sendQuery(
-            timeouts, query, /* query_parameters */ {}, query_id, stage, &modified_settings, &client_info, with_pending_data, external_roles, {});
+            timeouts, query, /* query_parameters */ {}, query_id, stage, &modified_settings, &replica_client_info, with_pending_data, external_roles, {});
 
         replica.change_replica_timeout.setRelative(timeouts.receive_data_timeout);
         replica.packet_receiver->setTimeout(hedged_connections_factory.getConnectionTimeouts().receive_timeout);

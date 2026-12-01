@@ -506,7 +506,10 @@ static ContextMutablePtr updateSettingsAndClientInfoForCluster(const Cluster & c
     new_context->setSettings(new_settings);
     new_context->setClientInfo(new_client_info);
 
-    if (context->canUseParallelReplicasCustomKeyForCluster(cluster))
+    /// A remote table can be a protected view. Without a cluster secret it discards replica
+    /// partitions, so use one replica per shard to avoid reading the same sample multiple times.
+    if (context->canUseParallelReplicasCustomKeyForCluster(cluster)
+        || (!interserver_mode && settings[Setting::parallel_replicas_mode] == ParallelReplicasMode::SAMPLING_KEY))
         new_context->disableOffsetParallelReplicas();
 
     return new_context;

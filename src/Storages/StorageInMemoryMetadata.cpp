@@ -217,12 +217,13 @@ ContextMutablePtr StorageInMemoryMetadata::getSQLSecurityOverriddenContext(Conte
     /// Invoker filters must not be injected into a DEFINER/NONE body.
     changed_settings.removeSetting("additional_table_filters");
 
-    /// Internal initiator-set settings: kept for secondary queries so that followers read their slice of a body's SAMPLE,
-    /// dropped for an initial query where only the invoker could supply them. The query kind is client-declared, not authenticated.
-    if (context->getClientInfo().query_kind != ClientInfo::QueryKind::SECONDARY_QUERY)
+    /// Only the partition assigned by an authenticated coordinator may split the body's `SAMPLE`.
+    changed_settings.removeSetting("parallel_replicas_count");
+    changed_settings.removeSetting("parallel_replica_offset");
+    if (const auto & partition = context->getClientInfo().parallel_replica_partition)
     {
-        changed_settings.removeSetting("parallel_replicas_count");
-        changed_settings.removeSetting("parallel_replica_offset");
+        changed_settings.emplace_back("parallel_replicas_count", partition->count);
+        changed_settings.emplace_back("parallel_replica_offset", partition->offset);
     }
 
     /// Drop the invoker's key even if only the definer's profile activates it.

@@ -76,7 +76,9 @@ ACCESS_DENIED
 100
 -- 39 SQL SECURITY NONE view with SAMPLE, invoker supplies the replica slice
 100
--- 40 definer view with SAMPLE read through Distributed by three followers in sampling_key mode
+-- 40 definer view with SAMPLE read through Distributed in sampling_key mode without a cluster secret
 100
--- 41 SQL SECURITY NONE view with SAMPLE read through Distributed by three followers in sampling_key mode
+-- 41 SQL SECURITY NONE view with SAMPLE read through Distributed in sampling_key mode without a cluster secret
 100
+-- 42 definer view with SAMPLE read through Distributed by authenticated followers
+100	2
