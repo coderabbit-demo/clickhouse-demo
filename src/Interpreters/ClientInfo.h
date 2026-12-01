@@ -137,6 +137,15 @@ public:
     /// and degrade gracefully when it can't. 0 means "unknown / pre-versioning".
     UInt32 connection_parallel_replicas_protocol_version = 0;
 
+    /// Set locally by the replica coordinator on send, or from the settings packet after
+    /// cluster-secret authentication on receive. Never serialized as part of `ClientInfo`.
+    struct ParallelReplicaPartition
+    {
+        UInt64 count;
+        UInt64 offset;
+    };
+    std::optional<ParallelReplicaPartition> parallel_replica_partition;
+
     /// For http
     HTTPMethod http_method = HTTPMethod::UNKNOWN;
     String http_user_agent;

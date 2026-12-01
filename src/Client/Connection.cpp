@@ -1101,6 +1101,28 @@ void Connection::sendQuery(
             settings_to_send = &*modified_settings;
         }
 
+        const auto partition = client_info ? client_info->parallel_replica_partition : std::nullopt;
+        if (!cluster_secret.empty() || partition)
+        {
+            if (!modified_settings)
+                modified_settings.emplace(*settings);
+
+            /// A cluster-secret connection must not vouch for inherited settings. Send only
+            /// the partition assigned by the coordinator (including an explicit zero offset).
+            if (partition)
+            {
+                modified_settings->set("parallel_replicas_count", partition->count);
+                modified_settings->set("parallel_replica_offset", partition->offset);
+            }
+            else
+            {
+                modified_settings->setDefaultValue("parallel_replicas_count");
+                modified_settings->setDefaultValue("parallel_replica_offset");
+            }
+
+            settings_to_send = &*modified_settings;
+        }
+
         auto settings_format = (server_revision >= DBMS_MIN_REVISION_WITH_SETTINGS_SERIALIZED_AS_STRINGS) ? SettingsWriteFormat::STRINGS_WITH_FLAGS
                                                                                                           : SettingsWriteFormat::BINARY;
         settings_to_send->write(*out, settings_format);

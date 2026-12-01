@@ -111,6 +111,8 @@ namespace Setting
     extern const SettingsBool input_format_defaults_for_omitted_fields;
     extern const SettingsUInt64 interactive_delay;
     extern const SettingsBool low_cardinality_allow_in_native_format;
+    extern const SettingsUInt64 parallel_replica_offset;
+    extern const SettingsUInt64 parallel_replicas_count;
     extern const SettingsBool partial_result_on_first_cancel;
     extern const SettingsUInt64 poll_interval;
     extern const SettingsSeconds receive_timeout;
@@ -2909,6 +2911,16 @@ void TCPHandler::processQuery(std::shared_ptr<QueryState> & state)
         state->query_context->clampToSettingsConstraints(settings_changes, SettingSource::QUERY);
     }
     state->query_context->applySettingsChanges(settings_changes);
+
+    /// Only an authenticated peer can assign a partition to a protected view. Capture the
+    /// packet values after constraints, before SQL `SETTINGS` can replace them.
+    if (is_interserver_mode && query_kind == ClientInfo::QueryKind::SECONDARY_QUERY
+        && settings_changes.tryGet("parallel_replicas_count") && settings_changes.tryGet("parallel_replica_offset"))
+    {
+        const auto & settings = state->query_context->getSettingsRef();
+        state->query_context->getClientInfo().parallel_replica_partition = ClientInfo::ParallelReplicaPartition{
+            settings[Setting::parallel_replicas_count].value, settings[Setting::parallel_replica_offset].value};
+    }
 
     /// Sets the default database if it wasn't set earlier for the session context. This runs after
     /// the passed settings are applied, so the database explicitly carried by the query packet wins
