@@ -4057,7 +4057,7 @@ SELECT code_point, code_point_value, notation FROM system.unicode WHERE code_poi
         attach<StorageSystemUserQueryLog>(context, system_database, "user_query_log",
             R"DOCS_MD(
 .description
-Shows the current user their own query log records. It reads the query log table configured by the `query_log.database` and `query_log.table` server settings (`system.query_log` by default) and returns only the rows whose initiating user is equal to `currentUser()` (the initiating user is taken from `initial_user` when it is set, otherwise from `user`).
+Shows the current user their own query log records. It reads the query log table configured by the `query_log.database` and `query_log.table` server settings (`system.query_log` by default). A row is visible only if its `user` matches the server-established user and its `initial_user` is empty or matches that same user. Forwarding over a cluster connection authenticated with a shared secret preserves the verified initiating user. Rows with conflicting user names, which may occur in older logs, are not included.
 
 Unlike the query log table itself, `system.user_query_log` can be read without any grants, so users can inspect their own queries without being given access to the queries of others.
 

@@ -278,14 +278,15 @@ void ReadFromUserQueryLog::initializePipeline(QueryPipelineBuilder & pipeline, c
         select_columns += backQuoteIfNeed(name);
     }
 
-    /// For queries received from an initiator (e.g. from a distributed query), the initiating user is
-    /// recorded in `initial_user`, while `user` may be the interserver connection user. `currentUser()`
-    /// is `ClientInfo::initial_user` as well, so both sides of the comparison use the initiating user.
+    /// `current_user` is set by the server, including when a cluster secret authenticates a forwarded user.
+    /// Require the recorded execution user to agree with the recorded owner: older log rows may contain
+    /// an unverified `initial_user` that differs from `user`.
+    const String owner = quoteString(outer_context->getClientInfo().current_user);
     String select_query = fmt::format(
-        "SELECT {} FROM {} WHERE (if(initial_user != '', initial_user, user) = {})",
+        "SELECT {} FROM {} WHERE user = {owner} AND (initial_user = '' OR initial_user = {owner})",
         select_columns,
         log_table_id.getFullTableName(),
-        quoteString(outer_context->getClientInfo().initial_user));
+        fmt::arg("owner", owner));
 
     if (String pushed_conditions = buildPushedDownConditions(); !pushed_conditions.empty())
         select_query += fmt::format(" AND ({})", pushed_conditions);
