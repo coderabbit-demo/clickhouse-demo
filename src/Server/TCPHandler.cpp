@@ -2827,6 +2827,15 @@ void TCPHandler::processQuery(std::shared_ptr<QueryState> & state)
         throw exception; /// NOLINT
 #endif
     }
+    else
+    {
+        /// On an ordinary authenticated connection, `SECONDARY_QUERY` does not prove delegation.
+        /// Bind the initiator to the session before the query can be logged or forwarded to a peer
+        /// that trusts this server's cluster secret.
+        const auto & session_client_info = session->getClientInfo();
+        client_info.initial_user = session_client_info.current_user;
+        client_info.initial_address = session_client_info.current_address;
+    }
 
     /// `client_info` is what the upstream sent us about itself; the parallel-replicas protocol
     /// version, however, is negotiated at hello time per-connection — not over the wire as part of
