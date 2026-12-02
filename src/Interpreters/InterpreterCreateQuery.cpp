@@ -2965,6 +2965,29 @@ bool InterpreterCreateQuery::doCreateTable(ASTCreateQuery & create,
         if (create.storage && create.storage->engine && !isLoadingFromExistingMetadata(mode) && !create.attach_short_syntax)
             throwIfNestedTableFunctionDependsOnCurrentUserGrants(create.storage->engine->ptr(), getContext());
 
+        bool check_resolved_engine_dependencies = false;
+        if (create.storage && create.storage->engine && create.storage->engine->arguments)
+        {
+            const auto & engine = *create.storage->engine;
+            const auto & args = engine.arguments->children;
+            size_t dependency_arg_count = 0;
+            if (engine.name == "Dictionary")
+                dependency_arg_count = 1;
+            else if (engine.name == "Alias" || engine.name == "Buffer")
+                dependency_arg_count = 2;
+            else if (engine.name == "Distributed")
+                dependency_arg_count = 3;
+
+            for (size_t i = 0; i < dependency_arg_count && i < args.size(); ++i)
+            {
+                if (!args[i]->as<ASTLiteral>() && !args[i]->as<ASTIdentifier>())
+                {
+                    check_resolved_engine_dependencies = true;
+                    break;
+                }
+            }
+        }
+
         res = StorageFactory::instance().get(create,
             data_path,
             getContext(),
@@ -2973,6 +2996,12 @@ bool InterpreterCreateQuery::doCreateTable(ASTCreateQuery & create,
             properties.constraints,
             mode,
             is_restore_from_backup);
+
+        /// The dependency visitor does not execute name expressions. The engine has now
+        /// resolved computed names using the local context, so check the resulting edges
+        /// before publishing the table.
+        if (check_resolved_engine_dependencies)
+            checkTableCanBeAddedWithNoCyclicDependencies(create, query_ptr, getContext());
 
         /// If schema was inferred while storage creation, add columns description to create query.
         auto & create_query = query_ptr->as<ASTCreateQuery &>();

@@ -7,7 +7,6 @@
 #include <Interpreters/Context.h>
 #include <Interpreters/misc.h>
 #include <Interpreters/InDepthNodeVisitor.h>
-#include <Interpreters/evaluateConstantExpression.h>
 #include <Interpreters/getClusterName.h>
 #include <Storages/StorageMaterializedView.h>
 #include <Parsers/ASTCreateQuery.h>
@@ -20,6 +19,7 @@
 #include <Parsers/ParserSelectWithUnionQuery.h>
 #include <Parsers/parseQuery.h>
 #include <Common/KnownObjectNames.h>
+#include <Common/checkStackSize.h>
 #include <Common/quoteString.h>
 #include <Core/Settings.h>
 #include <Core/UUID.h>
@@ -413,7 +413,42 @@ namespace
             }
         }
 
-        /// Gets an argument as a string, evaluates constants if necessary.
+        /// Recognize common static name expressions without invoking the query analyzer or any SQL function.
+        /// This visitor also runs on the global context before engine validation and while loading metadata.
+        bool appendStaticString(const IAST & node, String & result) const
+        {
+            checkStackSize();
+
+            if (const auto * literal = node.as<ASTLiteral>())
+            {
+                if (literal->value.getType() != Field::Types::String)
+                    return false;
+                result += literal->value.safeGet<String>();
+                return true;
+            }
+
+            const auto * function = node.as<ASTFunction>();
+            if (!function || function->getKind() != ASTFunction::Kind::ORDINARY_FUNCTION
+                || !function->arguments || function->parameters || function->isWindowFunction())
+                return false;
+
+            const auto & args = function->arguments->children;
+            if (function->name == "currentDatabase" && args.empty())
+            {
+                result += current_database.empty() ? default_database : current_database;
+                return true;
+            }
+
+            if (function->name != "concat")
+                return false;
+
+            for (const auto & arg : args)
+                if (!appendStaticString(*arg, result))
+                    return false;
+            return true;
+        }
+
+        /// Gets an argument as a string, optionally recognizing static name expressions.
         std::optional<String> tryGetStringFromArgument(const ASTFunction & function, size_t arg_idx, bool evaluate = true) const
         {
             if (!function.arguments)
@@ -434,26 +469,11 @@ namespace
                     return literal->value.safeGet<String>();
             }
 
-            if (!evaluate)
-                return {};
+            String result;
+            if (evaluate && appendStaticString(*arg, result))
+                return result;
 
-            try
-            {
-                /// We're just searching for dependencies here, it's not safe to execute subqueries now.
-                /// Use copy of the global_context and set current database, because expressions can contain currentDatabase() function.
-                ContextMutablePtr global_context_copy = Context::createCopy(global_context);
-                if (!current_database.empty())
-                    global_context_copy->setCurrentDatabase(current_database);
-                auto evaluated = evaluateConstantExpressionOrIdentifierAsLiteral(arg, global_context_copy);
-                const auto * literal = evaluated->as<ASTLiteral>();
-                if (!literal || (literal->value.getType() != Field::Types::String))
-                    return {};
-                return literal->value.safeGet<String>();
-            }
-            catch (const Exception &)
-            {
-                return {};
-            }
+            return {};
         }
 
         /// Gets an argument as a qualified table name.
