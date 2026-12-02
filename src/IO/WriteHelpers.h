@@ -1409,8 +1409,8 @@ void writeDecimalFractional(const T & x, UInt32 scale, WriteBuffer & ostr, bool 
     }
 
     constexpr size_t max_digits = std::numeric_limits<UInt256>::digits10;
-    chassert(scale <= max_digits);
-    chassert(fractional_length <= max_digits);
+    if (unlikely(scale > max_digits || (fixed_fractional_length && fractional_length > max_digits)))
+        throw Exception(ErrorCodes::DECIMAL_OVERFLOW, "Decimal fractional width exceeds maximum {}", max_digits);
     /// Rounding to a narrower field is the caller's job, because a carry out of the fractional part
     /// belongs to the whole part, which has already been written by then.
     chassert(!fixed_fractional_length || fractional_length >= scale);
@@ -1452,6 +1452,10 @@ void writeText(Decimal<T> x, UInt32 scale, WriteBuffer & ostr, bool trailing_zer
                bool fixed_fractional_length = false, UInt32 fractional_length = 0,
                bool force_decimal_point = false)
 {
+    constexpr auto max_scale = DecimalUtils::max_precision<Decimal<T>>;
+    if (unlikely(scale > max_scale))
+        throw Exception(ErrorCodes::DECIMAL_OVERFLOW, "Decimal scale {} exceeds maximum {}", scale, max_scale);
+
     /// A fixed fractional length narrower than the scale rounds the value away from zero. Round the whole value
     /// before it is split, so that a carry out of the fractional part reaches the whole part: rounding the
     /// fractional part alone turns 9.995 into 9.00 instead of 10.00.

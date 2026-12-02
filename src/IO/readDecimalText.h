@@ -131,7 +131,12 @@ inline bool readDigits(ReadBuffer & buf, T & x, uint32_t & digits, int32_t & exp
                     else
                         return false;
                 }
-                exponent += addition_exp;
+                if (common::addOverflow(exponent, addition_exp, exponent))
+                {
+                    if constexpr (_throw_on_error)
+                        throw Exception(ErrorCodes::ARGUMENT_OUT_OF_BOUND, "Exponent is out of bounds while reading decimal");
+                    return false;
+                }
                 stop = true;
                 continue;
             }
