@@ -116,19 +116,14 @@ namespace
         }
     }
 
-    /// Checks if the current user has enough access rights granted with grant option to grant or revoke specified access rights.
-    void checkGrantOption(
+    /// Checks if the current user has the grant option for the access rights to revoke.
+    void checkGrantOptionForRevoke(
         const AccessControl & access_control,
         const ContextAccessWrapper & current_user_access,
         const std::vector<UUID> & grantees_from_query,
         bool & need_check_grantees_are_allowed,
-        const AccessRightsElements & elements_to_grant,
         AccessRightsElements & elements_to_revoke)
     {
-        /// Check access rights which are going to be granted.
-        /// To execute the command GRANT the current user needs to have the access granted with GRANT OPTION.
-        current_user_access.checkGrantOption(elements_to_grant);
-
         if (current_user_access.hasGrantOption(elements_to_revoke))
         {
             /// Simple case: the current user has the grant option for all the access rights specified for REVOKE.
@@ -263,7 +258,7 @@ namespace
     }
 
     /// Returns access rights which should be checked for executing GRANT/REVOKE on cluster.
-    /// This function is less accurate than checkGrantOption() because it cannot use any information about
+    /// This function is less accurate than `checkGrantOptionForRevoke` because it cannot use any information about
     /// access rights the grantees currently have (due to those grantees are located on multiple nodes,
     /// we just don't have the full information about them).
     AccessRightsElements getRequiredAccessForExecutingOnCluster(const AccessRightsElements & elements_to_grant, const AccessRightsElements & elements_to_revoke)
@@ -501,10 +496,13 @@ BlockIO InterpreterGrantQuery::execute()
         return executeDDLQueryOnCluster(updated_query, getContext(), params);
     }
 
-    /// Check if the current user has corresponding access rights granted with grant option.
-    bool need_check_grantees_are_allowed = true;
+    /// Additions for `CURRENT GRANTS` are limited by the intersection below. Revocations still need authorization.
     if (!query.current_grants)
-        checkGrantOption(access_control, *current_user_access, grantees, need_check_grantees_are_allowed, elements_to_grant, elements_to_revoke);
+        current_user_access->checkGrantOption(elements_to_grant);
+
+    bool need_check_grantees_are_allowed = true;
+    if (!elements_to_revoke.empty())
+        checkGrantOptionForRevoke(access_control, *current_user_access, grantees, need_check_grantees_are_allowed, elements_to_revoke);
 
     /// Check if the current user has corresponding roles granted with admin option.
     checkAdminOption(access_control, *current_user_access, grantees, need_check_grantees_are_allowed, roles_to_grant, roles_to_revoke, query.admin_option);
