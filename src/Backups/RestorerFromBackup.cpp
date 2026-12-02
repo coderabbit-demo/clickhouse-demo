@@ -55,6 +55,7 @@ namespace Setting
     extern const SettingsUInt64 backup_restore_keeper_retry_initial_backoff_ms;
     extern const SettingsUInt64 backup_restore_keeper_retry_max_backoff_ms;
     extern const SettingsUInt64 backup_restore_keeper_max_retries;
+    extern const SettingsDefaultTableEngine default_temporary_table_engine;
     extern const SettingsSeconds lock_acquire_timeout;
     extern const SettingsBool restore_replicated_merge_tree_to_shared_merge_tree;
     extern const SettingsBool restore_replace_external_engines_to_null;
@@ -386,15 +387,26 @@ void RestorerFromBackup::checkAccessForObjectsFoundInBackup() const
                 continue;
             }
 
-            if (table_name.database == DatabaseCatalog::TEMPORARY_DATABASE)
+            const auto & create = table_info.create_table_query->as<const ASTCreateQuery &>();
+            if (create.isTemporary())
             {
                 if (restore_settings.create_table != RestoreTableCreationMode::kMustExist)
-                    required_access.emplace_back(AccessType::CREATE_TEMPORARY_TABLE);
+                {
+                    if (create.isView())
+                        required_access.emplace_back(AccessType::CREATE_TEMPORARY_VIEW);
+                    else
+                    {
+                        const bool uses_memory = create.storage && create.storage->engine
+                            ? create.storage->engine->name == "Memory"
+                            : context->getSettingsRef()[Setting::default_temporary_table_engine].value == DefaultTableEngine::Memory;
+                        required_access.emplace_back(
+                            uses_memory ? AccessType::CREATE_TEMPORARY_TABLE : AccessType::CREATE_ARBITRARY_TEMPORARY_TABLE);
+                    }
+                }
                 continue;
             }
 
             AccessFlags flags;
-            const ASTCreateQuery & create = table_info.create_table_query->as<const ASTCreateQuery &>();
 
             if (restore_settings.create_table != RestoreTableCreationMode::kMustExist)
             {

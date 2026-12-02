@@ -6,6 +6,7 @@
 #include <Interpreters/Context.h>
 #include <Interpreters/DatabaseCatalog.h>
 #include <Interpreters/ProcessList.h>
+#include <Parsers/ASTCreateQuery.h>
 #include <Parsers/ParserCreateQuery.h>
 #include <Parsers/parseQuery.h>
 #include <base/insertAtEnd.h>
@@ -30,6 +31,25 @@ namespace ErrorCodes
 extern const int BACKUP_ENTRY_NOT_FOUND;
 extern const int CANNOT_RESTORE_TABLE;
 extern const int CANNOT_RESTORE_DATABASE;
+}
+
+namespace
+{
+    bool matchesTableMetadata(const ASTCreateQuery & create, const QualifiedTableName & name)
+    {
+        if (!create.table || create.getTable() != name.table)
+            return false;
+
+        if (name.database == DatabaseCatalog::TEMPORARY_DATABASE)
+            return create.isTemporary() && !create.database;
+
+        return create.database && !create.isTemporary() && create.getDatabase() == name.database;
+    }
+
+    bool matchesDatabaseMetadata(const ASTCreateQuery & create, const String & name)
+    {
+        return create.database && !create.table && !create.isTemporary() && create.getDatabase() == name;
+    }
 }
 
 BackupMetadataFinder::BackupMetadataFinder(
@@ -285,8 +305,30 @@ void BackupMetadataFinder::findTableInBackupImpl(
     ParserCreateQuery create_parser;
     ASTPtr create_table_query
         = parseQuery(create_parser, create_query_str, 0, DBMS_DEFAULT_MAX_PARSER_DEPTH, DBMS_DEFAULT_MAX_PARSER_BACKTRACKS);
+    const auto & create = create_table_query->as<const ASTCreateQuery &>();
+    /// Restore checks privileges on the metadata entry and executes its definition internally.
+    if (!matchesTableMetadata(create, table_name_in_backup))
+        throw Exception(ErrorCodes::CANNOT_RESTORE_TABLE,
+            "Definition does not match backup metadata entry for {}",
+            tableNameWithTypeToString(table_name_in_backup.database, table_name_in_backup.table, false));
+
+    /// Short `ATTACH` replaces this AST with live server metadata in the interpreter.
+    const bool is_short_attach = create.attach && (!create.storage || !create.storage->engine) && !create.columns_list;
+    /// These clauses can perform work beyond creating the object described by the backup.
+    if (!create.cluster.empty() || create.replace_table || create.create_or_replace || create.replace_view
+        || is_short_attach || create.has_attach_from_path || create.attach_as_replicated.has_value()
+        || create.is_populate || create.isCreateQueryWithImmediateInsertSelect())
+        throw Exception(ErrorCodes::CANNOT_RESTORE_TABLE,
+            "Unsupported DDL clauses in backup metadata for {}",
+            tableNameWithTypeToString(table_name_in_backup.database, table_name_in_backup.table, false));
+
     applyCustomStoragePolicy(create_table_query);
     renameDatabaseAndTableNameInCreateQuery(create_table_query, renaming_map, context->getGlobalContext());
+    if (!matchesTableMetadata(create, table_name))
+        throw Exception(ErrorCodes::CANNOT_RESTORE_TABLE,
+            "Definition after renaming does not match restore destination {}",
+            tableNameWithTypeToString(table_name.database, table_name.table, false));
+
     String create_table_query_str = create_table_query->formatWithSecretsOneLine();
 
     bool is_predefined_table = DatabaseCatalog::instance().isPredefinedTable(StorageID{table_name.database, table_name.table});
@@ -379,10 +421,22 @@ void BackupMetadataFinder::findDatabaseInBackupImpl(
         ParserCreateQuery create_parser;
         ASTPtr create_database_query
             = parseQuery(create_parser, create_query_str, 0, DBMS_DEFAULT_MAX_PARSER_DEPTH, DBMS_DEFAULT_MAX_PARSER_BACKTRACKS);
-        renameDatabaseAndTableNameInCreateQuery(create_database_query, renaming_map, context->getGlobalContext());
-        String create_database_query_str = create_database_query->formatWithSecretsOneLine();
+        const auto & create = create_database_query->as<const ASTCreateQuery &>();
+        if (!matchesDatabaseMetadata(create, database_name_in_backup))
+            throw Exception(ErrorCodes::CANNOT_RESTORE_DATABASE,
+                "Definition does not match backup metadata entry for database {}", backQuoteIfNeed(database_name_in_backup));
 
+        if (create.attach || !create.cluster.empty())
+            throw Exception(ErrorCodes::CANNOT_RESTORE_DATABASE,
+                "Unsupported DDL clauses in backup metadata for database {}", backQuoteIfNeed(database_name_in_backup));
+
+        renameDatabaseAndTableNameInCreateQuery(create_database_query, renaming_map, context->getGlobalContext());
         String database_name = renaming_map.getNewDatabaseName(database_name_in_backup);
+        if (!matchesDatabaseMetadata(create, database_name))
+            throw Exception(ErrorCodes::CANNOT_RESTORE_DATABASE,
+                "Definition after renaming does not match restore destination database {}", backQuoteIfNeed(database_name));
+
+        String create_database_query_str = create_database_query->formatWithSecretsOneLine();
         bool is_predefined_database = DatabaseCatalog::isPredefinedDatabase(database_name);
 
         std::lock_guard lock{mutex};
