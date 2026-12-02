@@ -5,6 +5,7 @@
 #include <IO/WriteHelpers.h>
 #include <Columns/IColumn.h>
 #include <Columns/IColumnImpl.h>
+#include <Common/Exception.h>
 #include <Common/PODArray.h>
 #include <Common/memcpySmall.h>
 #include <base/memcmpSmall.h>
@@ -19,6 +20,11 @@ class SipHash;
 
 namespace DB
 {
+
+namespace ErrorCodes
+{
+    extern const int TOO_LARGE_STRING_SIZE;
+}
 
 class Arena;
 
@@ -185,7 +191,9 @@ public:
     void insertData(const char * pos, size_t length) override
     {
         const size_t old_size = chars.size();
-        const size_t new_size = old_size + length;
+        size_t new_size = 0;
+        if (unlikely(__builtin_add_overflow(old_size, length, &new_size)))
+            throw Exception(ErrorCodes::TOO_LARGE_STRING_SIZE, "String column size overflow");
 
         chars.resize(new_size);
         if (length)
