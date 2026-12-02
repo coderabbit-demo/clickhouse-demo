@@ -63,3 +63,32 @@ GTEST_TEST(FieldBinaryEncoding, EncodeAndDecode)
     }));
 }
 
+GTEST_TEST(FieldBinaryEncoding, DecimalScaleBounds)
+{
+    const Field valid = DecimalField<Decimal32>(1, 9);
+    check(valid);
+
+    WriteBufferFromOwnString legacy_valid;
+    writeFieldBinary(valid, legacy_valid);
+    ReadBufferFromString legacy_valid_input(legacy_valid.str());
+    EXPECT_EQ(readFieldBinary(legacy_valid_input), valid);
+
+    const Field invalid = DecimalField<Decimal32>(1, 10);
+    WriteBufferFromOwnString encoded;
+    encodeField(invalid, encoded);
+    ReadBufferFromString input(encoded.str());
+    EXPECT_THROW(decodeField(input), Exception);
+
+    WriteBufferFromOwnString legacy_encoded;
+    writeFieldBinary(invalid, legacy_encoded);
+    ReadBufferFromString legacy_input(legacy_encoded.str());
+    EXPECT_THROW(readFieldBinary(legacy_input), Exception);
+}
+
+GTEST_TEST(FieldBinaryEncoding, DecimalDumpScaleBounds)
+{
+    const auto value = Field::restoreFromDump("Decimal32_'1e-9'");
+    EXPECT_EQ(value.safeGet<DecimalField<Decimal32>>().getScale(), 9u);
+    EXPECT_THROW(Field::restoreFromDump("Decimal32_'1e-10'"), Exception);
+    EXPECT_THROW(Field::restoreFromDump("Decimal32_'0.1e-2147483648'"), Exception);
+}

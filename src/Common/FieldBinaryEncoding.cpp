@@ -269,6 +269,9 @@ DecimalField<T> decodeDecimal(ReadBuffer & buf)
 {
     UInt32 scale = 0;
     readVarUInt(scale, buf);
+    if (scale > DecimalUtils::max_precision<T>)
+        throw Exception(ErrorCodes::INCORRECT_DATA, "Decimal field scale {} exceeds maximum {}", scale, DecimalUtils::max_precision<T>);
+
     T value{};
     readBinaryLittleEndian(value, buf);
     return DecimalField<T>(value, scale);

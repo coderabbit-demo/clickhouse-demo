@@ -484,6 +484,18 @@ bool Field::operator== (const Field & rhs) const
     throw Exception(ErrorCodes::BAD_TYPE_OF_FIELD, "Bad type of Field");
 }
 
+template <typename T>
+static DecimalField<T> readBinaryDecimalField(ReadBuffer & buf)
+{
+    T value{};
+    readBinary(value, buf);
+    UInt32 scale = 0;
+    readBinary(scale, buf);
+    if (scale > DecimalUtils::max_precision<T>)
+        throw Exception(ErrorCodes::INCORRECT_DATA, "Decimal field scale {} exceeds maximum {}", scale, DecimalUtils::max_precision<T>);
+    return DecimalField<T>(value, scale);
+}
+
 static Field getBinaryValue(UInt8 type, ReadBuffer & buf)
 {
     /// Containers are read recursively, and the nesting depth comes from the data.
@@ -599,37 +611,13 @@ static Field getBinaryValue(UInt8 type, ReadBuffer & buf)
             return bool(value);
         }
         case Field::Types::Decimal32:
-        {
-            Decimal<Int32> value{};
-            readBinary(value, buf);
-            UInt32 scale = 0 ;
-            readBinary(scale, buf);
-            return DecimalField<Decimal32>(value, scale);
-        }
+            return readBinaryDecimalField<Decimal32>(buf);
         case Field::Types::Decimal64:
-        {
-            Decimal<Int64> value{};
-            readBinary(value, buf);
-            UInt32 scale = 0;
-            readBinary(scale, buf);
-            return DecimalField<Decimal64>(value, scale);
-        }
+            return readBinaryDecimalField<Decimal64>(buf);
         case Field::Types::Decimal128:
-        {
-            Decimal<Int128> value{};
-            readBinary(value, buf);
-            UInt32 scale = 0;
-            readBinary(scale, buf);
-            return DecimalField<Decimal128>(value, scale);
-        }
+            return readBinaryDecimalField<Decimal128>(buf);
         case Field::Types::Decimal256:
-        {
-            Decimal<Int256> value{};
-            readBinary(value, buf);
-            UInt32 scale = 0;
-            readBinary(scale, buf);
-            return DecimalField<Decimal256>(value, scale);
-        }
+            return readBinaryDecimalField<Decimal256>(buf);
         case Field::Types::CustomType:
             return Field();
         case Field::Types::Number:
@@ -766,6 +754,11 @@ void readQuoted(DecimalField<T> & x, ReadBuffer & buf)
     int32_t exponent = 0;
     uint32_t max_digits = static_cast<uint32_t>(-1);
     readDigits<true>(buf, value, max_digits, exponent, true);
+    constexpr auto max_exponent = static_cast<Int32>(DecimalUtils::max_precision<T>);
+    if (exponent < -max_exponent || exponent > max_exponent)
+        throw Exception(ErrorCodes::DECIMAL_OVERFLOW, "Decimal field exponent {} is out of bounds (maximum magnitude: {})",
+            exponent, max_exponent);
+
     if (exponent > 0)
     {
         scale = 0;
