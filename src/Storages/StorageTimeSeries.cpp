@@ -253,6 +253,20 @@ StorageTimeSeries::StorageTimeSeries(
 
     has_inner_tables = std::ranges::any_of(targets, &Target::is_inner_table);
     storage_settings.set(std::move(settings));
+
+    /// A full ATTACH definition can supply inner UUIDs. A UUID alone does not prove ownership.
+    /// Metadata replay may run before the inner tables are loaded, so verify those targets on lookup.
+    if (mode == LoadingStrictnessLevel::ATTACH && !query.attach_short_syntax)
+    {
+        for (const auto & target : targets)
+        {
+            if (target.is_inner_table && target.table_id.hasUUID() && !tryGetTargetTable(target.kind, local_context))
+                throw Exception(ErrorCodes::INCORRECT_QUERY,
+                    "The {} inner target of TimeSeries table {} must identify an existing inner table owned by that table",
+                    target.kind, table_id.getNameForLogs());
+        }
+    }
+
     createOrDropTagsDeduplicationCache();
     createOrDropMetricFamiliesDeduplicationCache();
 
@@ -334,10 +348,21 @@ StoragePtr StorageTimeSeries::getTargetTableImpl(ViewTarget::Kind target_kind, c
         return res;
     }
 
-    /// For inner targets in Atomic databases `target.table_id` has a UUID but no name — look up directly by UUID.
+    const auto time_series_table_id = getStorageID();
+    const auto inner_table_name = getTimeSeriesInnerTableName(target_kind, time_series_table_id, getVersion());
+
+    /// UUID lookup ignores the name. Check the role and the owner's UUID encoded in the actual name,
+    /// including after a short ATTACH or startup replay. The database can differ after an Atomic RENAME.
     if (target.table_id.hasUUID())
     {
         auto res = DatabaseCatalog::instance().tryGetByUUID(target.table_id.uuid).second;
+        if (res)
+        {
+            const auto actual_id = res->getStorageID();
+            if (actual_id.table_name != inner_table_name
+                && !(target_kind == ViewTarget::Samples && actual_id.table_name == getTimeSeriesInnerTableName("data", time_series_table_id)))
+                res.reset();
+        }
         if (!res && throw_if_not_found)
             throw Exception(ErrorCodes::UNKNOWN_TABLE, "The {} inner table {} for TimeSeries table {} doesn't exist",
                             target_kind, target.table_id.getNameForLogs(), getStorageID().getNameForLogs());
@@ -346,9 +371,8 @@ StoragePtr StorageTimeSeries::getTargetTableImpl(ViewTarget::Kind target_kind, c
 
     chassert(target.table_id.empty());
 
-    /// For inner targets in non-Atomic databases, `target.table_id` is empty and we look up the inner table by its constructed name.
-    StorageID time_series_table_id = getStorageID();
-    StorageID inner_table_id{time_series_table_id.getDatabaseName(), getTimeSeriesInnerTableName(target_kind, time_series_table_id, getVersion())};
+    /// Without an inner UUID, look up the inner table by its constructed name.
+    StorageID inner_table_id{time_series_table_id.getDatabaseName(), inner_table_name};
 
     if (auto res = lookup(inner_table_id))
         return res;
