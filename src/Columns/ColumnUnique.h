@@ -28,6 +28,7 @@ namespace DB
 namespace ErrorCodes
 {
     extern const int ATTEMPT_TO_READ_AFTER_EOF;
+    extern const int INCORRECT_DATA;
     extern const int LOGICAL_ERROR;
     extern const int ILLEGAL_COLUMN;
     extern const int NOT_IMPLEMENTED;
@@ -626,6 +627,8 @@ size_t ColumnUnique<ColumnType>::uniqueDeserializeAndInsertFromArena(ReadBuffer 
     bool serialize_string_with_zero_byte = settings && settings->serialize_string_with_zero_byte;
     size_t string_size = 0;
     readBinaryLittleEndian<size_t>(string_size, in);
+    if (string_size < serialize_string_with_zero_byte)
+        throw Exception(ErrorCodes::INCORRECT_DATA, "Malformed serialized string in ColumnUnique: size does not include the compatibility byte.");
     if (in.available() < string_size)
         throw Exception(ErrorCodes::ATTEMPT_TO_READ_AFTER_EOF, "Not enough data to deserialize string value in ColumnUnique.");
 
@@ -663,6 +666,8 @@ size_t ColumnUnique<ColumnType>::uniqueDeserializeAndInsertAggregationStateValue
     /// For compatibility, serialized string value contains zero byte at the end, we just ignore this byte.
     size_t string_size_with_zero_byte = 0;
     readBinaryLittleEndian<size_t>(string_size_with_zero_byte, in);
+    if (string_size_with_zero_byte < 1)
+        throw Exception(ErrorCodes::INCORRECT_DATA, "Malformed serialized string in ColumnUnique: size does not include the compatibility byte.");
     if (in.available() < string_size_with_zero_byte)
         throw Exception(ErrorCodes::ATTEMPT_TO_READ_AFTER_EOF, "Not enough data to deserialize string value in ColumnUnique.");
 
