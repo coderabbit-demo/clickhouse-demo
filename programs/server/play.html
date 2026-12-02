@@ -15170,6 +15170,9 @@ function editCell(tab, cell) {
 /// cells document. A protocol-relative `//host/...` names another origin rather than a relative
 /// target, so it is rejected with the bad schemes.
 function safeMarkdownUrl(url) {
+    /// Raw `<` in escaped inline text can only start a stashed fragment. Never validate a
+    /// placeholder as a URL: expanding it later would change the checked attribute value.
+    if (url.includes('<')) return '';
     const trimmed = url.trim();
     /// Browsers ignore ASCII whitespace and control characters inside a scheme (`java\tscript:`
     /// navigates), so the scheme is decided on a stripped copy - while the URL itself is passed
@@ -15217,6 +15220,9 @@ function renderMarkdownInline(escaped) {
 
     text = text.replace(/!\[([^\]]*)\]\(([^)\s]+)\)/g, (m, alt, url) => {
         const safe = safeMarkdownUrl(url);
+        /// Keep fragments in element content, where they can safely expand. Stash the
+        /// unmatched image syntax so the link rule does not render part of it as a link.
+        if (alt.includes('<')) return stashFragment(saved, m);
         return safe ? stashFragment(saved, '<img src="' + escapeAttr(safe) + '" alt="' + escapeAttr(alt) + '">') : m;
     });
     text = text.replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, (m, label, url) => {

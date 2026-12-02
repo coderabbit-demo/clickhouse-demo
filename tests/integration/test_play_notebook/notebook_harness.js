@@ -744,6 +744,10 @@ async function main() {
                 query: renderMarkdown('[search](?q=1)'),
                 script: renderMarkdown('[x](javascript:alert(1))'),
                 protocol_relative: renderMarkdown('[x](//evil.example.com/x)'),
+                span_in_href: renderMarkdown('[guide](guide' + '\\u0060draft"copy\\u0060' + '.md)'),
+                span_in_src: renderMarkdown('![pic](images/' + '\\u0060draft"copy\\u0060' + '.png)'),
+                span_in_alt: renderMarkdown('![pic ' + '\\u0060draft "copy"\\u0060' + '](images/pic.png)'),
+                span_in_label: renderMarkdown('[guide ' + '\\u0060draft "copy"\\u0060' + '](guide.md?x=1&y=2)'),
             };
         `);
         check(scenario, 'relative targets are allowed', out.allowed.length === 0, out.allowed);
@@ -755,6 +759,19 @@ async function main() {
               !out.script.includes('<a href'), out.script);
         check(scenario, 'a protocol-relative link does not render',
               !out.protocol_relative.includes('<a href'), out.protocol_relative);
+        check(scenario, 'a code span in a link destination stays outside attributes',
+              !out.span_in_href.includes('<a ') && out.span_in_href.includes('<code>draft"copy</code>'),
+              out.span_in_href);
+        check(scenario, 'a code span in an image destination stays outside attributes',
+              !out.span_in_src.includes('<img ') && out.span_in_src.includes('<code>draft"copy</code>'),
+              out.span_in_src);
+        check(scenario, 'an image with a code span in its alt text stays in the body',
+              !/<(?:img|a) /.test(out.span_in_alt) && out.span_in_alt.includes('<code>draft "copy"</code>'),
+              out.span_in_alt);
+        check(scenario, 'a link can still render a code span in its visible label and escape its query string',
+              out.span_in_label.includes('href="guide.md?x=1&amp;y=2"')
+              && out.span_in_label.includes('<code>draft "copy"</code></a>'),
+              out.span_in_label);
     }
 
     /// Contract 3b: the other half of the Markdown safety contract. A text cell's rendered output is
