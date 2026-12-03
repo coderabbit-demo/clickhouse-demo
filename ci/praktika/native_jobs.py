@@ -953,7 +953,11 @@ def _config_workflow(workflow: Workflow.Config, job_name) -> Result:
                 name = pre_check.__name__
             else:
                 name = str(pre_check)
-            res_.append(Result.from_commands_run(name=name, command=pre_check))
+            result = Result.from_commands_run(name=name, command=pre_check)
+            res_.append(result)
+            # Earlier hooks can gate subsequent hooks (e.g. contributor admission).
+            if not result.is_ok():
+                break
 
         results.append(
             Result.create_from(
