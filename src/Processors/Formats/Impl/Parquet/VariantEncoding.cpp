@@ -26,6 +26,7 @@
 #include <cstring>
 #include <list>
 #include <optional>
+#include <utility>
 #include <vector>
 
 #include <fmt/format.h>
@@ -219,6 +220,19 @@ private:
     bool use_partial_match;
 };
 
+/// A child must have at least a header byte and cannot read into its siblings.
+void checkChildOffsetRange(UInt32 begin, UInt32 end)
+{
+    if (begin >= end)
+        throw Exception(ErrorCodes::INCORRECT_DATA, "Malformed Parquet variant: invalid child offset range [{}, {})", begin, end);
+}
+
+void checkFirstChildOffset(UInt32 offset)
+{
+    if (offset != 0)
+        throw Exception(ErrorCodes::INCORRECT_DATA, "Malformed Parquet variant: first child offset is {}, expected 0", offset);
+}
+
 struct ObjectLayout
 {
     UInt32 num_elements = 0;
@@ -227,15 +241,23 @@ struct ObjectLayout
     size_t ids_pos = 0;
     size_t offsets_pos = 0;
     size_t values_pos = 0;
+    std::vector<UInt32> ends;
 
     UInt32 fieldId(std::string_view data, UInt32 i) const
     {
         return readUnsigned(data, ids_pos + size_t(i) * id_size, id_size);
     }
 
-    size_t valuePos(std::string_view data, UInt32 i) const
+    UInt32 offset(std::string_view data, UInt32 i) const
     {
-        return values_pos + readUnsigned(data, offsets_pos + size_t(i) * offset_size, offset_size);
+        return readUnsigned(data, offsets_pos + size_t(i) * offset_size, offset_size);
+    }
+
+    std::string_view value(std::string_view data, UInt32 i) const
+    {
+        const UInt32 begin = offset(data, i);
+        const UInt32 end = ends.empty() ? offset(data, i + 1) : ends[i];
+        return readSlice(data, values_pos + begin, end - begin);
     }
 };
 
@@ -250,6 +272,46 @@ ObjectLayout parseObjectLayout(std::string_view data, size_t pos, UInt8 value_he
     res.offsets_pos = res.ids_pos + size_t(res.num_elements) * res.id_size;
     res.values_pos = res.offsets_pos + (size_t(res.num_elements) + 1) * res.offset_size;
     checkRange(data, res.ids_pos, res.values_pos - res.ids_pos);
+    UInt32 end = res.offset(data, res.num_elements);
+    checkRange(data, res.values_pos, end);
+
+    /// No sorting or allocation is needed if the offsets already increase in field order.
+    const UInt32 first = res.offset(data, 0);
+    UInt32 previous = first;
+    bool increasing = true;
+    for (UInt32 i = 0; i < res.num_elements; ++i)
+    {
+        const UInt32 next = res.offset(data, i + 1);
+        if (next <= previous)
+        {
+            increasing = false;
+            break;
+        }
+        previous = next;
+    }
+    if (increasing)
+    {
+        checkFirstChildOffset(first);
+        return res;
+    }
+
+    /// Object entries are listed by field name, so their offsets need not be increasing.
+    /// Find each extent in physical order and keep decoding in the original field order.
+    std::vector<std::pair<UInt32, UInt32>> ordered_offsets;
+    ordered_offsets.reserve(res.num_elements);
+    for (UInt32 i = 0; i < res.num_elements; ++i)
+        ordered_offsets.emplace_back(res.offset(data, i), i);
+    std::sort(ordered_offsets.begin(), ordered_offsets.end());
+
+    res.ends.resize(res.num_elements);
+    for (auto it = ordered_offsets.rbegin(); it != ordered_offsets.rend(); ++it)
+    {
+        const auto [begin, index] = *it;
+        checkChildOffsetRange(begin, end);
+        res.ends[index] = end;
+        end = begin;
+    }
+    checkFirstChildOffset(end);
     return res;
 }
 
@@ -260,9 +322,15 @@ struct ArrayLayout
     size_t offsets_pos = 0;
     size_t values_pos = 0;
 
-    size_t elementPos(std::string_view data, UInt32 i) const
+    UInt32 offset(std::string_view data, UInt32 i) const
     {
-        return values_pos + readUnsigned(data, offsets_pos + size_t(i) * offset_size, offset_size);
+        return readUnsigned(data, offsets_pos + size_t(i) * offset_size, offset_size);
+    }
+
+    std::string_view element(std::string_view data, UInt32 i) const
+    {
+        const UInt32 begin = offset(data, i);
+        return readSlice(data, values_pos + begin, offset(data, i + 1) - begin);
     }
 };
 
@@ -275,6 +343,15 @@ ArrayLayout parseArrayLayout(std::string_view data, size_t pos, UInt8 value_head
     res.offsets_pos = pos + (is_large ? 4 : 1);
     res.values_pos = res.offsets_pos + (size_t(res.num_elements) + 1) * res.offset_size;
     checkRange(data, res.offsets_pos, res.values_pos - res.offsets_pos);
+    UInt32 previous = res.offset(data, 0);
+    checkFirstChildOffset(previous);
+    for (UInt32 i = 0; i < res.num_elements; ++i)
+    {
+        const UInt32 next = res.offset(data, i + 1);
+        checkChildOffsetRange(previous, next);
+        previous = next;
+    }
+    checkRange(data, res.values_pos, previous);
     return res;
 }
 
@@ -290,7 +367,7 @@ bool isArrayOfObjects(std::string_view data, size_t pos, UInt8 value_header)
         return false;
     for (UInt32 i = 0; i < layout.num_elements; ++i)
     {
-        if (!isObject(data, layout.elementPos(data, i)))
+        if (!isObject(layout.element(data, i), 0))
             return false;
     }
     return true;
@@ -486,7 +563,7 @@ void decodeValueIntoTypedPath(
 struct SharedDataValue
 {
     String path;
-    size_t pos;
+    std::string_view data;
     size_t depth;
 };
 
@@ -513,8 +590,8 @@ void insertObjectPaths(
         if (filter && filter->shouldSkip(path))
             continue;
 
-        const size_t value_pos = layout.valuePos(data, i);
-        const UInt8 header = readByte(data, value_pos);
+        const std::string_view value = layout.value(data, i);
+        const UInt8 header = readByte(value, 0);
 
         /// Like in the `JSON` type, a null is equivalent to the absence of the path.
         if (header == UInt8(PrimitiveType::Null) << 2)
@@ -527,7 +604,7 @@ void insertObjectPaths(
                 throw Exception(
                     ErrorCodes::INCORRECT_DATA,
                     "Parquet variant object has the path '{}' more than once after flattening nested objects", path);
-            decodeValueIntoTypedPath(data, value_pos, context, depth + 1, *typed_type, typed_column);
+            decodeValueIntoTypedPath(value, 0, context, depth + 1, *typed_type, typed_column);
             continue;
         }
 
@@ -535,7 +612,7 @@ void insertObjectPaths(
         {
             checkDepth(context, depth + 1);
             insertObjectPaths(
-                data, value_pos + 1, header >> 2, context, depth + 1, path, false, column, filter, prev_size, shared_data_values);
+                value, 1, header >> 2, context, depth + 1, path, false, column, filter, prev_size, shared_data_values);
             continue;
         }
 
@@ -556,11 +633,11 @@ void insertObjectPaths(
 
         if (!dynamic_column)
         {
-            shared_data_values.push_back({std::move(path), value_pos, depth + 1});
+            shared_data_values.push_back({std::move(path), value, depth + 1});
             continue;
         }
 
-        decodeValueIntoDynamic(data, value_pos, context, depth + 1, *dynamic_column);
+        decodeValueIntoDynamic(value, 0, context, depth + 1, *dynamic_column);
     }
 }
 
@@ -598,7 +675,7 @@ void decodeObjectIntoJSON(
         /// Keep only the value being serialized, not all values of all shared data paths.
         if (!tmp_dynamic.empty())
             tmp_dynamic.popBack(1);
-        decodeValueIntoDynamic(data, value.pos, context, value.depth, tmp_dynamic);
+        decodeValueIntoDynamic(value.data, 0, context, value.depth, tmp_dynamic);
         ColumnObject::serializePathAndValueIntoSharedData(
             shared_data_paths, shared_data_values_column, value.path, tmp_dynamic, 0);
     }
@@ -629,16 +706,16 @@ void decodeArrayIntoColumn(
     {
         for (UInt32 i = 0; i < layout.num_elements; ++i)
         {
-            const size_t element_pos = layout.elementPos(data, i);
+            const std::string_view element = layout.element(data, i);
             checkDepth(context, depth + 1);
-            decodeObjectIntoJSON(data, element_pos + 1, readByte(data, element_pos) >> 2, context, depth + 1, *objects);
+            decodeObjectIntoJSON(element, 1, readByte(element, 0) >> 2, context, depth + 1, *objects);
         }
     }
     else
     {
         auto & dynamic_elements = assert_cast<ColumnDynamic &>(elements);
         for (UInt32 i = 0; i < layout.num_elements; ++i)
-            decodeValueIntoDynamic(data, layout.elementPos(data, i), context, depth + 1, dynamic_elements);
+            decodeValueIntoDynamic(layout.element(data, i), 0, context, depth + 1, dynamic_elements);
     }
 
     array_column.getOffsets().push_back(elements.size());
