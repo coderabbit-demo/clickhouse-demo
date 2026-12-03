@@ -11,7 +11,14 @@ cd $CUR_DIR
 CONTRIBUTORS_FILE=${CONTRIBUTORS_FILE=$CUR_DIR/StorageSystemContributors.generated.cpp}
 
 # if you don't specify HEAD here, without terminal `git shortlog` would expect input from stdin
-git shortlog HEAD --summary | perl -lnE 's/^\s+\d+\s+(.+)/    "$1",/; next unless $1; say $_' | LC_ALL=C sort > $CONTRIBUTORS_FILE.tmp
+# Encode author names as C++ string data before adding the literal delimiters.
+git shortlog HEAD --summary | perl -lnE '
+    next unless /^\s+\d+\s+(.+)/;
+    $_ = $1;
+    s/([\\"])/\\$1/g;
+    s/([\x00-\x1f\x7f])/sprintf("\\%03o", ord($1))/ge;
+    say qq{    "$_",};
+' | LC_ALL=C sort > $CONTRIBUTORS_FILE.tmp
 
 # If git history not available - dont make target file
 if [ ! -s $CONTRIBUTORS_FILE.tmp ]; then
