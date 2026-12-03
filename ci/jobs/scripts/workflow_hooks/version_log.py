@@ -1,3 +1,4 @@
+import subprocess
 from datetime import datetime
 from typing import List
 
@@ -114,9 +115,33 @@ def _backfill_skipped_commits(info: Info, cidb: CIDBCluster) -> None:
 
 def _add_build_to_version_history():
     info = Info()
-    Shell.check(
-        f"git rev-parse --is-shallow-repository | grep -q true && git fetch --unshallow --prune --no-recurse-submodules --filter=tree:0 origin {info.git_branch} ||:"
+    shallow = subprocess.run(
+        ["git", "rev-parse", "--is-shallow-repository"],
+        capture_output=True,
+        text=True,
+        check=False,
     )
+    if shallow.returncode == 0 and shallow.stdout.strip() == "true":
+        # A fork's branch need not exist on origin; its PR ref does.
+        ref = (
+            f"refs/pull/{info.pr_number}/head"
+            if info.pr_number > 0
+            else f"refs/heads/{info.git_branch}"
+        )
+        subprocess.run(
+            [
+                "git",
+                "fetch",
+                "--unshallow",
+                "--prune",
+                "--no-recurse-submodules",
+                "--filter=tree:0",
+                "--",
+                "origin",
+                ref,
+            ],
+            check=False,  # Version logging can continue with shallow history.
+        )
     version = _build_version(info)
     cidb = CIDBCluster()
 
