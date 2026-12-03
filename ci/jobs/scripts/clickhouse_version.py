@@ -1,4 +1,5 @@
 import re
+import subprocess
 from pathlib import Path
 from shlex import quote
 from typing import Any, Iterable, Optional, Set
@@ -52,10 +53,11 @@ def _read_versions(text: Optional[str] = None) -> dict:
             continue
         name, value = line[4:-1].split(maxsplit=1)
         name = name.removeprefix("VERSION_").lower()
-        try:
-            value = int(value)
-        except ValueError:
-            pass
+        if name != "githash":
+            try:
+                value = int(value)
+            except ValueError:
+                pass
         versions[name] = value
     return versions
 
@@ -66,7 +68,7 @@ def _write_version_file(version_dict: dict) -> None:
     )
 
 
-def _tweak_from_git(githash, target: str = "HEAD") -> int:
+def _tweak_from_git(githash: str, target: str = "HEAD") -> int:
     """The tweak: the commit count since `githash` on the first-parent history
     up to `target` (`git rev-list --count`). It does not use tags, so tags need
     not be fetched.
@@ -74,10 +76,22 @@ def _tweak_from_git(githash, target: str = "HEAD") -> int:
     Raises on a shallow checkout or any git error instead of silently returning a
     default -- a caller that can tolerate an unknown tweak must opt into that
     explicitly (see `CHVersion.get_current_version`)."""
+    if not re.fullmatch(r"[0-9a-fA-F]{40}", githash):
+        raise ValueError("VERSION_GITHASH must be a full SHA-1 commit ID")
+    if Git.is_shallow(strict=True):
+        raise RuntimeError("Cannot compute a version tweak in a shallow repository")
     return int(
-        Shell.get_output(
-            f"git rev-list --count --first-parent {githash}..{target}",
-            verbose=True,
+        subprocess.check_output(
+            [
+                "git",
+                "rev-list",
+                "--count",
+                "--first-parent",
+                "--end-of-options",
+                f"{githash}..{target}",
+                "--",
+            ],
+            text=True,
         )
     )
 
@@ -162,19 +176,26 @@ class CHVersion:
         )
 
     @classmethod
-    def get_version_at_commit(cls, commit: str) -> "CHVersion":
+    def get_version_at_commit(cls, commit: str, with_tweak: bool = True) -> "CHVersion":
         """The version `get_current_version` would have computed with `commit`
         checked out, without checking it out: the version file is read as of
         `commit` (`git show`), and the tweak is counted from that file's githash
         up to `commit`. Each commit must use its own file, not `HEAD`'s: a
         version bump moves both the version parts and the githash baseline.
         Used to backfill `version_history` rows for commits a batched `push`
-        skipped -- see `ci/jobs/scripts/workflow_hooks/version_log.py`. Raises
-        on any git error."""
+        skipped -- see `ci/jobs/scripts/workflow_hooks/version_log.py`. With
+        `with_tweak=False`, read the version data without walking history.
+        Raises on any git error."""
         versions = _read_versions(
-            Shell.get_output(
-                f"git show {commit}:{FILE_WITH_VERSION_PATH.removeprefix('./')}",
-                strict=True,
+            subprocess.check_output(
+                [
+                    "git",
+                    "show",
+                    "--end-of-options",
+                    f"{commit}:{FILE_WITH_VERSION_PATH.removeprefix('./')}",
+                    "--",
+                ],
+                text=True,
             )
         )
         return cls(
@@ -182,7 +203,7 @@ class CHVersion:
             versions["minor"],
             versions["patch"],
             versions["revision"],
-            tweak=_tweak_from_git(versions["githash"], commit),
+            tweak=_tweak_from_git(versions["githash"], commit) if with_tweak else 1,
             githash=commit,
             version_type=_version_type_from_describe(versions),
         )
