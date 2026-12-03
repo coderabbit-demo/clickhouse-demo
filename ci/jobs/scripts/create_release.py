@@ -280,22 +280,30 @@ class ReleaseInfo:
                 release_tag = version.describe
 
         if release_type == "patch":
-            with checkout(commit_ref):
-                commit_sha = Git.get_commit_sha(commit_ref)
-                version = CHVersion.get_current_version()
-                codename = version.get_stable_release_type()
-                version.with_description(codename)
-                release_branch = f"{version.major}.{version.minor}"
-                release_tag = version.describe
+            # Pin the input to one commit. As with checkout, a bare branch
+            # name can refer to an origin branch with no local branch yet.
+            commit_sha = Shell.get_output(
+                f"git rev-parse --verify --quiet --end-of-options {shlex.quote(commit_ref + '^{commit}')}"
+            ) or Shell.get_output_or_raise(
+                f"git rev-parse --verify --end-of-options {shlex.quote('refs/remotes/origin/' + commit_ref + '^{commit}')}"
+            )
+            # Only read version data to identify the required release branch.
+            # Compute the tweak after the pinned commit passes the ancestry check.
+            version = CHVersion.get_version_at_commit(commit_sha, with_tweak=False)
+            release_branch = f"{version.major}.{version.minor}"
+            release_ref = f"refs/remotes/origin/{release_branch}"
             Shell.check(
-                f"git merge-base --is-ancestor {commit_ref} origin/{release_branch}",
+                f"git merge-base --is-ancestor {commit_sha} {release_ref}",
                 strict=True,
                 verbose=True,
             )
+            version = CHVersion.get_version_at_commit(commit_sha)
+            codename = version.get_stable_release_type()
+            version.with_description(codename)
+            release_tag = version.describe
 
             # Branch-tip version (version file, not tags): if it is ahead of this commit, the post-release bump already landed, so this is no longer the branch's current release.
-            with checkout(f"origin/{release_branch}"):
-                branch_version = CHVersion.get_current_version()
+            branch_version = CHVersion.get_version_at_commit(release_ref)
             self.is_bump_landed = version.is_older(branch_version)
 
             if is_latest_release_branch(release_branch, repo=GITHUB_REPOSITORY):
