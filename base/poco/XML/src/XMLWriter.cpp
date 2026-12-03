@@ -472,15 +472,14 @@ void XMLWriter::startDTD(const XMLString& name, const XMLString& publicId, const
 		writeXML(publicId);
 		writeMarkup("\"");
 	}
-	if (!systemId.empty())
+	if (!systemId.empty() || !publicId.empty())
 	{
 		if (publicId.empty())
 		{
 			writeMarkup(" SYSTEM");
 		}
-		writeMarkup(" \"");
-		writeXML(systemId);
-		writeMarkup("\"");
+		writeMarkup(" ");
+		writeSystemLiteral(systemId);
 	}
 	_inDTD = true;
 }
@@ -526,17 +525,17 @@ void XMLWriter::notationDecl(const XMLString& name, const XMLString* publicId, c
 	}
 	writeMarkup("<!NOTATION ");
 	writeXML(name);
-	if (systemId && !systemId->empty())
-	{
-		writeMarkup(" SYSTEM \"");
-		writeXML(*systemId);
-		writeMarkup("\"");
-	}
-	if (publicId && !publicId->empty())
+	const bool hasPublicId = publicId && !publicId->empty();
+	if (hasPublicId)
 	{
 		writeMarkup(" PUBLIC \"");
 		writeXML(*publicId);
 		writeMarkup("\"");
+	}
+	if (systemId && (!hasPublicId || !systemId->empty()))
+	{
+		writeMarkup(hasPublicId ? " " : " SYSTEM ");
+		writeSystemLiteral(*systemId);
 	}
 	writeMarkup(">");
 }
@@ -557,24 +556,39 @@ void XMLWriter::unparsedEntityDecl(const XMLString& name, const XMLString* publi
 	}
 	writeMarkup("<!ENTITY ");
 	writeXML(name);
-	if (!systemId.empty())
-	{
-		writeMarkup(" SYSTEM \"");
-		writeXML(systemId);
-		writeMarkup("\"");
-	}
 	if (publicId && !publicId->empty())
 	{
 		writeMarkup(" PUBLIC \"");
 		writeXML(*publicId);
-		writeMarkup("\"");
+		writeMarkup("\" ");
 	}
+	else
+	{
+		writeMarkup(" SYSTEM ");
+	}
+	writeSystemLiteral(systemId);
 	if (!notationName.empty())
 	{
 		writeMarkup(" NDATA ");
 		writeXML(notationName);
 	}
 	writeMarkup(">");
+}
+
+
+void XMLWriter::writeSystemLiteral(const XMLString& systemId) const
+{
+	// XML does not expand entity references in a system literal.
+	XMLChar quote = '"';
+	if (systemId.find(quote) != XMLString::npos)
+	{
+		quote = '\'';
+		if (systemId.find(quote) != XMLString::npos)
+			throw XMLException("System identifier contains both quote delimiters");
+	}
+	writeXML(quote);
+	writeXML(systemId);
+	writeXML(quote);
 }
 
 

@@ -321,6 +321,8 @@ namespace XML
         static std::string nameToString(const XMLString & localName, const XMLString & qname);
 
     private:
+        void writeSystemLiteral(const XMLString & systemId) const;
+
         struct Namespace
         {
             Namespace(const XMLString & thePrefix, const XMLString & theNamespaceURI) : prefix(thePrefix), namespaceURI(theNamespaceURI) { }
