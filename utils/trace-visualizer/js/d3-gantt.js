@@ -112,16 +112,19 @@
         // tooltips for bands
         var maxTipHeight = 130;
         const tipDirection = d => y(d.band) - maxTipHeight < documentBodyScrollTop()? 's': 'n';
+        function escapeHtmlText(value) {
+            return String(value).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+        }
         function tipText(d) {
             const runtime = d.t2 - d.t1;
             const attributeRows = d.attributes
                 ? Object.entries(d.attributes)
-                    .map(([key, value]) => `<tr><td><span class="attribute">${key}</span></td><td>${value}</td></tr>`)
+                    .map(([key, value]) => `<tr><td><span class="attribute">${escapeHtmlText(key)}</span></td><td>${escapeHtmlText(value)}</td></tr>`)
                     .join('')
                 : '';
             return `
                 <table>
-                    <tr><td colspan="2">${d.text}</td></tr>
+                    <tr><td colspan="2">${escapeHtmlText(d.text)}</td></tr>
                     ${attributeRows}
                     <tr><td><strong>begin</strong></td><td>${d.t1.toFixed(3)}</td></tr>
                     <tr><td><strong>end</strong></td><td>${d.t2.toFixed(3)}</td></tr>
