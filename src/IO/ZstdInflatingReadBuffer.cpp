@@ -52,6 +52,7 @@ bool ZstdInflatingReadBuffer::nextImpl()
         output.pos = 0;
 
         /// Decompress data and check errors.
+        const size_t previous_input_pos = input.pos;
         size_t ret = ZSTD_decompressStream(dctx.get(), &output, &input);
         if (ZSTD_getErrorCode(ret))
         {
@@ -66,11 +67,18 @@ bool ZstdInflatingReadBuffer::nextImpl()
                 getExceptionEntryWithFileName(*in));
         }
 
-        /// Check that something has changed after decompress (input or output position)
-        chassert(output.pos > 0 || in->position() < in->buffer().begin() + input.pos || in->available() == 0);
-
-        /// move position to the end of read data
-        in->position() = in->buffer().begin() + input.pos;
+        if (input.pos > previous_input_pos)
+        {
+            /// `input.src` can start partway through the nested buffer.
+            in->position() += input.pos - previous_input_pos;
+        }
+        else if (output.pos == 0 && previous_input_pos < input.size)
+        {
+            throw Exception(
+                ErrorCodes::ZSTD_DECODER_FAILED,
+                "ZSTD stream decoding failed: decoder made no progress{}",
+                getExceptionEntryWithFileName(*in));
+        }
         working_buffer.resize(output.pos);
 
         /// If end of file is reached, fill eof variable and return true if there is some data in buffer, otherwise return false
