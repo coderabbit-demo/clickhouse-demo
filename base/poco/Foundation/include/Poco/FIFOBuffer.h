@@ -114,8 +114,17 @@ public:
 
         std::size_t usedBefore = _used;
         _buffer.resize(newSize, preserveContent);
-        if (!preserveContent)
+        if (preserveContent)
+        {
+            // Shrinking retains the backing storage, so the unread data can still be moved.
+            if (_begin > newSize - _used)
+                begin();
+        }
+        else
+        {
+            _begin = 0;
             _used = 0;
+        }
         if (_notify)
             notify(usedBefore);
     }
@@ -236,18 +245,12 @@ public:
         if (!isWritable())
             return 0;
 
-        if (_buffer.size() - (_begin + _used) < length)
-        {
-            std::memmove(_buffer.begin(), begin(), _used * sizeof(T));
-            _begin = 0;
-        }
-
         std::size_t usedBefore = _used;
-        std::size_t available = _buffer.size() - _used - _begin;
+        poco_assert(_used <= _buffer.size());
+        std::size_t available = _buffer.size() - _used;
         std::size_t len = length > available ? available : length;
         std::memcpy(begin() + _used, pBuffer, len * sizeof(T));
         _used += len;
-        poco_assert(_used <= _buffer.size());
         if (_notify)
             notify(usedBefore);
 
