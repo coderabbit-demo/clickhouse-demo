@@ -285,15 +285,27 @@
                 `${url}&default_format=JSON`,
                 {
                     method: 'POST',
-                    body: `SELECT encodeXMLComponent(demangle(addressToSymbol(${addr_int}::UInt64))) AS name,
-                                  encodeXMLComponent(addressToLine(${addr_int}::UInt64)) AS line`
+                    body: `SELECT demangle(addressToSymbol(${addr_int}::UInt64)) AS name,
+                                  addressToLine(${addr_int}::UInt64) AS line`
                 }).then(response => response.json().then(o => {
 
                     let name = o.rows ? o.data[0].name : 'nothing';
                     let line = o.rows ? o.data[0].line : '';
 
                     if (addr_int == current_requested_addr) {
-                        popup.setContent(`<p><b>${addr_hex}</b></p><p>${name}</p><p>${line}</p>`);
+                        const content = document.createElement('div');
+                        const address = document.createElement('p');
+                        const bold = document.createElement('b');
+                        bold.textContent = addr_hex;
+                        address.appendChild(bold);
+
+                        const symbol = document.createElement('p');
+                        symbol.textContent = name;
+                        const source = document.createElement('p');
+                        source.textContent = line;
+
+                        content.append(address, symbol, source);
+                        popup.setContent(content);
                     }
                 }));
 
